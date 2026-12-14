@@ -43,6 +43,9 @@
     text-transform: uppercase;
     text-align: right;
     color: #000000;
+    /* touches and drags go through the text to the avocado (it sits on top
+       of it on phones); only the answers are clickable */
+    pointer-events: none;
   }
   .chat::-webkit-scrollbar { display: none; }
   .chat.is-long {
@@ -61,6 +64,7 @@
     padding: 0;
     margin: 0;
     cursor: pointer;
+    pointer-events: auto;
   }
   .chat button:hover, .chat button:focus-visible { opacity: 0.45; outline: none; }
   .chat .sep { margin: 0 0.6em; }
@@ -550,6 +554,8 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.enablePan = false;
+// OrbitControls blocks the right-click menu on the canvas; let it through (for Inspect)
+window.addEventListener('contextmenu', (e) => e.stopPropagation(), true);
 controls.autoRotate = true;
 controls.autoRotateSpeed = 0.8;
 controls.target.set(0, 0, 0);
@@ -642,8 +648,8 @@ renderer.setAnimationLoop(() => {
       options: [['Then why stay?', 'whyStay'], ['I\'ll stay', 'stay']],
     },
     whyStay: {
-      say: ['To see it change', 'Because leaving won\'t make it faster'],
-      options: [['It isn\'t changing', 'same'], ['I\'m watching', 'watching']],
+      say: ['Nobody forces you to stay', 'You don\'t have to. Nobody is keeping you here'],
+      options: [['Then I\'ll go', 'leave'], ['I want to stay', 'stay']],
     },
     lost: {
       say: ['That\'s okay. Not knowing is a kind of waiting too', 'That\'s okay. Stay until you know'],
@@ -730,8 +736,10 @@ renderer.setAnimationLoop(() => {
       options: [['I\'m not patient', 'notPatient'], ['What else is there?', 'whatElse']],
     },
     notPatient: {
-      say: ['Nobody is. You learn it by waiting', 'Nobody is born patient'],
-      options: [['Teach me', 'trying'], ['Is it ready?', 'ready']],
+      say: ['Then go away. The internet is full of other websites for you',
+            'Then leave. There are faster websites out there',
+            'Then go. Somewhere a website loads instantly'],
+      options: [['No. I\'ll stay', 'stay'], ['Teach me patience', 'trying']],
     },
     whatElse: {
       say: ['You. The avocado. Time. That\'s enough', 'Nothing else. That\'s the point'],
