@@ -772,6 +772,8 @@ renderer.setAnimationLoop(() => {
     },
 
     // ----- ripe: but there is no knife -----
+    // From here the conversation only moves forward (no loops): every path is
+    // about 10–13 lines and ends on "Nothing is over. It's turning into the next thing".
     ripe: {
       phase: 'ripe',
       say: ['It\'s ripe'],
@@ -780,17 +782,7 @@ renderer.setAnimationLoop(() => {
     really: {
       phase: 'ripe',
       say: ['Look at it. It\'s soft. It\'s ready'],
-      options: [['Open it', 'open'], ['Wait a second', 'hesitate']],
-    },
-    hesitate: {
-      phase: 'ripe',
-      say: ['After all this, now you wait?'],
-      options: [['Open it', 'open'], ['I\'m scared it won\'t be worth it', 'worth']],
-    },
-    worth: {
-      phase: 'ripe',
-      say: ['Open it and see'],
-      options: [['Open it', 'open'], ['Okay', 'open']],
+      options: [['Open it with a knife', 'knife'], ['Open it with your hands', 'hands']],
     },
     open: {
       phase: 'ripe',
@@ -802,100 +794,77 @@ renderer.setAnimationLoop(() => {
       say: ['There is no knife'],
       options: [['What?', 'noKnife'], ['Find one', 'find']],
     },
+    hands: {
+      phase: 'ripe',
+      say: ['I don\'t have hands. Neither do you, here'],
+      options: [['Then find a knife', 'find'], ['I waited for nothing?', 'forNothing']],
+    },
     noKnife: {
       phase: 'ripe',
       say: ['There was never a knife. Only the waiting'],
-      options: [['Then use your hands', 'hands'], ['I waited for nothing?', 'forNothing']],
+      options: [['I waited for nothing?', 'forNothing'], ['Then what now?', 'thenWhat']],
     },
     find: {
       phase: 'ripe',
       say: ['I looked. There is nothing here but the avocado'],
-      options: [['Then use your hands', 'hands'], ['I waited for nothing?', 'forNothing']],
-    },
-    hands: {
-      phase: 'ripe',
-      say: ['I don\'t have hands. Neither do you, here'],
-      options: [['Then what now?', 'thenWhat'], ['I waited for nothing?', 'forNothing']],
+      options: [['I waited for nothing?', 'forNothing'], ['Then what now?', 'thenWhat']],
     },
     forNothing: {
       phase: 'ripe',
       say: ['You waited. That was the something'],
-      options: [['I want to eat it', 'eat'], ['Then what now?', 'thenWhat']],
-    },
-    eat: {
-      phase: 'ripe',
-      say: ['You can\'t. You can only look at it'],
-      options: [['Then what now?', 'thenWhat'], ['That\'s cruel', 'cruel']],
-    },
-    cruel: {
-      phase: 'ripe',
-      say: ['It\'s just time. Time keeps going after ripe'],
-      options: [['What do you mean?', 'thenWhat'], ['Stop it', 'stopIt']],
+      options: [['Then what now?', 'thenWhat'], ['What happens to it now?', 'thenWhat']],
     },
 
-    // ----- rotting: it keeps going until it's rotten -----
+    // ----- rotting: it's just the life cycle -----
     thenWhat: {
       phase: 'rot',
-      say: ['Now we wait again', 'We keep waiting', 'Now it keeps going'],
-      options: [['For what?', 'pastRipe'], ['Not again', 'notAgain']],
-    },
-    pastRipe: {
-      phase: 'rot',
-      say: ['Ripening doesn\'t stop at ripe', 'For what comes after ripe'],
-      options: [['What comes after?', 'after'], ['Stop it', 'stopIt']],
-    },
-    notAgain: {
-      phase: 'rot',
-      say: ['Yes. Again. It doesn\'t stop at ripe', 'Waiting never really ends'],
-      options: [['What comes after?', 'after'], ['Stop it', 'stopIt']],
-    },
-    after: {
-      phase: 'rot',
-      say: () => rot() < 0.35 ? 'It softens. Then it darkens. Then it rots'
-        : rot() < 0.7 ? 'Look. It has already started' : 'You can see it. It\'s almost gone',
-      options: [['Can we save it?', 'save'], ['How long?', 'rotHow']],
+      say: ['Now it does what every fruit does'],
+      options: [['What does every fruit do?', 'cycle'], ['Stop it', 'stopIt']],
     },
     stopIt: {
       phase: 'rot',
-      say: ['I can\'t. I couldn\'t make it ripen either', 'Nobody can stop it. Not even you'],
-      options: [['Can we save it?', 'save'], ['Then I\'ll watch', 'rotWatch']],
+      say: ['I can\'t. Nobody can stop a circle'],
+      options: [['What circle?', 'cycle'], ['Then what happens?', 'cycle']],
     },
-    save: {
+    cycle: {
       phase: 'rot',
-      say: ['Not without opening it', 'Only with a knife'],
-      options: [['There is no knife', 'rotWatch'], ['Let me try with my teeth', 'teeth']],
+      say: ['It grows. It ripens. It rots. Then it starts again'],
+      options: [['Starts again?', 'again'], ['How does it start again?', 'again']],
     },
-    teeth: {
+    again: {
       phase: 'rot',
-      say: ['You can\'t reach it. It\'s behind the glass', 'You are on the other side of the screen'],
-      options: [['Then I\'ll watch', 'rotWatch'], ['How long?', 'rotHow']],
+      say: ['The rot feeds the soil. The pit becomes a tree'],
+      options: [['And the tree?', 'tree'], ['But I never ate it', 'neverAte']],
     },
-    rotHow: {
+    neverAte: {
       phase: 'rot',
-      say: ['Not long. Everything that ripens, rots', 'Less time than it took to ripen'],
-      options: [['Then I\'ll watch', 'rotWatch'], ['That\'s sad', 'sad']],
+      say: ['No. The soil will'],
+      options: [['That\'s not fair', 'lifeCycle'], ['That\'s sad', 'lifeCycle']],
     },
-    sad: {
+    tree: {
       phase: 'rot',
-      say: ['It\'s just continuing', 'Only if you were waiting for an ending'],
-      options: [['I was', 'iWas'], ['I\'ll watch', 'rotWatch']],
+      say: ['The tree grows avocados. And someone waits for them'],
+      options: [['Someone like me?', 'likeMe'], ['How long does that take?', 'treeHow']],
     },
-    iWas: {
+    likeMe: {
       phase: 'rot',
-      say: ['Everyone is', 'There isn\'t one. Only the next thing'],
-      options: [['Then I\'ll watch', 'rotWatch'], ['What comes after?', 'after']],
+      say: ['Someone like you. Just as impatient'],
+      options: [['That\'s sad', 'lifeCycle'], ['And this avocado?', 'lifeCycle']],
     },
-    rotWatch: {
+    treeHow: {
       phase: 'rot',
-      say: () => rot() < 0.35 ? pick(['It\'s getting softer', 'Dark spots. Small ones'])
-        : rot() < 0.7 ? pick(['The spots are spreading', 'It\'s darker every minute'])
-        : pick(['It\'s almost black now', 'There\'s mould on it now', 'It\'s collapsing, slowly']),
-      options: [['Keep watching', 'rotWatch'], ['Is it over?', 'over']],
+      say: ['Years. This was the short wait'],
+      options: [['That\'s sad', 'lifeCycle'], ['And this avocado?', 'lifeCycle']],
     },
-    over: {
+    lifeCycle: {
       phase: 'rot',
-      say: ['Not yet. Even this takes patience', 'Almost. Wait with it'],
-      options: [['I\'m waiting', 'rotWatch'], ['I don\'t want to', 'rotHow']],
+      say: ['It\'s just the life cycle. Nothing is lost'],
+      options: [['Nothing?', 'nextThing'], ['Is it over?', 'nextThing']],
+    },
+    nextThing: {
+      phase: 'end',
+      say: ['Nothing is over. It\'s turning into the next thing'],
+      options: null,   // the conversation stops here
     },
 
     // ----- the end: rotten, never opened -----
@@ -958,8 +927,6 @@ renderer.setAnimationLoop(() => {
   const LATER_REMARKS = {
     wait: ['You\'re destroying it', 'Leave it alone', 'Waiting doesn\'t mean touching', 'It remembers every touch', 'You can\'t touch it ripe'],
     ripe: ['Touching it won\'t open it', 'You\'re bruising it. It\'s soft now', 'Your hands won\'t do it'],
-    rot:  ['There\'s nothing left to destroy', 'It\'s already falling apart', 'Let it rot in peace'],
-    end:  ['It\'s too late for that', 'It\'s gone', 'Leave it'],
   };
 
   let pending = null;   // the answers line waiting for a click
@@ -1002,7 +969,7 @@ renderer.setAnimationLoop(() => {
     if (next !== id) { pending.remove(); pending = null; run(next); }
   }, 500);
 
-  let started = false, touches = 0, speaking = false, current = 'start';
+  let started = false, ended = false, touches = 0, speaking = false, current = 'start';
   const remarks = [];   // touch remarks waiting to be said
 
   function remarkFor(n) {
@@ -1014,6 +981,7 @@ renderer.setAnimationLoop(() => {
   }
 
   async function sayRemarks() {
+    if (ended || rot() > 0) { remarks.length = 0; return; }
     while (remarks.length) await machineSays(remarks.shift());
   }
 
@@ -1029,6 +997,8 @@ renderer.setAnimationLoop(() => {
 
   window.addEventListener('avocado-touch', () => {
     if (!started) return;                   // touches before the chat starts don't count
+    // once it starts rotting it's ruined anyway: no more "stop touching it"
+    if (ended || rot() > 0 || ['rot', 'end'].includes(phaseOf(current))) { remarks.length = 0; return; }
     const line = remarkFor(++touches);
     if (line) { remarks.push(line); interject(); }
   });
@@ -1047,7 +1017,7 @@ renderer.setAnimationLoop(() => {
     await machineSays(say);
     if (!interjecting) await sayRemarks();
     speaking = false;
-    if (!step.options) return;           // the end
+    if (!step.options) { ended = true; return; }   // the end: the conversation stops here
     showOptions(step.options);
     pending.dataset.step = id;
   }
