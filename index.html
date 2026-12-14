@@ -1,0 +1,1051 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avocado</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ffffff; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .label {
+    position: fixed;
+    top: 32px;
+    margin: 0;
+    font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: #000000;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+  }
+  .label--left { left: 36px; }
+  #countdown { font-variant-numeric: tabular-nums; }
+  /* chat between the machine (bold) and the user (regular), top-right */
+  .chat {
+    position: fixed;
+    top: 32px;
+    right: 36px;
+    max-width: min(46vw, 520px);
+    max-height: calc(100vh - 64px);
+    overflow-y: auto;
+    scrollbar-width: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 20px;
+    font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.3;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    text-align: right;
+    color: #000000;
+  }
+  .chat::-webkit-scrollbar { display: none; }
+  .chat.is-long {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 72px);
+            mask-image: linear-gradient(to bottom, transparent 0, #000 72px);
+  }
+  .chat p { margin: 0; }
+  .chat .machine { font-weight: 700; }
+  .chat button {
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+  .chat button:hover, .chat button:focus-visible { opacity: 0.45; outline: none; }
+  .chat .sep { margin: 0 0.6em; }
+  .chat .caret::after { content: "_"; animation: blink 0.8s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (max-width: 600px) {
+    .label { top: 16px; font-size: 9px; letter-spacing: 0.12em; }
+    .label--left { left: 16px; }
+    .chat { top: 40px; right: 16px; max-width: calc(100vw - 32px); font-size: 9px; letter-spacing: 0.12em; gap: 14px; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<p class="label label--left" id="status">The avocado will ripen in <span id="countdown"></span> <span id="unit">hours</span></p>
+<div class="chat" id="chat" aria-live="polite"></div>
+<script>
+// Live ripening countdown. Every page load picks a new random length
+// between 20 minutes and 72 hours. Under an hour it shows MM:SS minutes.
+// window.avocadoRipeAt is shared with the 3D scene and the chat.
+// After it ripens there is no knife, so it slowly rots (ROT_MS) and is never opened.
+(() => {
+  const MIN_SECONDS = 20 * 60;
+  // TEMPORARY: limited to under 24 hours so the damage effect can be seen.
+  // Set back to 72 * 3600 for the full range.
+  const MAX_SECONDS = 24 * 3600 - 1;
+  const total = MIN_SECONDS + Math.floor(Math.random() * (MAX_SECONDS - MIN_SECONDS + 1));
+  window.avocadoRipeAt = Date.now() + total * 1000;
+  const ROT_MS = 5 * 60 * 1000;   // from ripe to completely rotten
+  // 0 = not ripe yet / just ripe, 1 = completely rotten
+  window.avocadoRot = () => Math.min(1, Math.max(0, (Date.now() - window.avocadoRipeAt) / ROT_MS));
+
+  const pad = n => String(n).padStart(2, '0');
+  window.avocadoTimeLeft = () => {
+    const left = Math.max(0, Math.ceil((window.avocadoRipeAt - Date.now()) / 1000));
+    const h = Math.floor(left / 3600), m = Math.floor(left / 60) % 60, s = left % 60;
+    return h > 0
+      ? { left, time: `${pad(h)}:${pad(m)}:${pad(s)}`, unit: 'hours' }
+      : { left, time: `${pad(m)}:${pad(s)}`, unit: 'minutes' };
+  };
+
+  const status = document.getElementById('status');
+  const time = document.getElementById('countdown');
+  const unit = document.getElementById('unit');
+  function tick() {
+    const t = window.avocadoTimeLeft();
+    if (t.left <= 0) {
+      const rot = window.avocadoRot();
+      status.textContent = rot >= 1 ? 'The avocado is rotten'
+                         : rot > 0.15 ? 'The avocado is rotting' : 'The avocado is ripe';
+      setTimeout(tick, 1000);
+      return;
+    }
+    time.textContent = t.time;
+    unit.textContent = t.unit;
+    setTimeout(tick, ((window.avocadoRipeAt - Date.now()) % 1000 + 1000) % 1000 || 1000);
+  }
+  tick();
+})();
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.setClearColor(0xffffff, 1);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xffffff);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.1, 100);
+
+const key = new THREE.DirectionalLight(0xffffff, 1.6);
+key.position.set(-3, 5, 4);
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xffffff, 0.6);
+rim.position.set(4, 2, -3);
+scene.add(rim);
+
+// ---------- JS Perlin noise (for the overall shape) ----------
+const perm = new Uint8Array(512);
+{
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const p = [...Array(256).keys()];
+  for (let i = 255; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+}
+const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+const lerp = (a, b, t) => a + (b - a) * t;
+function grad(h, x, y, z) {
+  h &= 15;
+  const u = h < 8 ? x : y;
+  const v = h < 4 ? y : (h === 12 || h === 14 ? x : z);
+  return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
+}
+function noise(x, y, z) {
+  const X = Math.floor(x) & 255, Y = Math.floor(y) & 255, Z = Math.floor(z) & 255;
+  x -= Math.floor(x); y -= Math.floor(y); z -= Math.floor(z);
+  const u = fade(x), v = fade(y), w = fade(z);
+  const A = perm[X] + Y, AA = perm[A] + Z, AB = perm[A + 1] + Z;
+  const B = perm[X + 1] + Y, BA = perm[B] + Z, BB = perm[B + 1] + Z;
+  return lerp(
+    lerp(lerp(grad(perm[AA], x, y, z), grad(perm[BA], x - 1, y, z), u),
+         lerp(grad(perm[AB], x, y - 1, z), grad(perm[BB], x - 1, y - 1, z), u), v),
+    lerp(lerp(grad(perm[AA + 1], x, y, z - 1), grad(perm[BA + 1], x - 1, y, z - 1), u),
+         lerp(grad(perm[AB + 1], x, y - 1, z - 1), grad(perm[BB + 1], x - 1, y - 1, z - 1), u), v),
+    w);
+}
+
+// ---------- avocado body shape ----------
+// Maps a point on the unit sphere to the avocado surface (pear/egg shape, lumps, stem dimple).
+function shape(x, y, z) {
+  const lump = 1
+    + 0.030 * noise(x * 1.6 + 3.1, y * 1.6, z * 1.6)
+    + 0.012 * noise(x * 3.5, y * 3.5 + 8.2, z * 3.5);
+  const polar = Math.acos(Math.max(-1, Math.min(1, y)));   // angle from the top
+  x *= lump; y *= lump; z *= lump;
+  const t = Math.max(0, Math.min(1, (y + 1) / 2));
+  const s = 1 - 0.32 * Math.pow(t, 1.7);                     // narrower neck
+  let X = x * s, Z = z * s, Y = y * 1.42;
+  Y -= 0.05 * Math.exp(-Math.pow(polar / 0.14, 2));          // stem dimple
+  X += 0.05 * t * t;                                         // slight lean
+  return [X, Y, Z];
+}
+
+const geo = new THREE.SphereGeometry(1, 320, 320);
+const pos = geo.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const [X, Y, Z] = shape(pos.getX(i), pos.getY(i), pos.getZ(i));
+  pos.setXYZ(i, X, Y, Z);
+}
+geo.computeBoundingBox();
+const center = new THREE.Vector3();
+geo.boundingBox.getCenter(center);
+geo.translate(-center.x, -center.y, -center.z);
+geo.computeVertexNormals();
+geo.setAttribute('restPos', geo.attributes.position.clone());
+geo.setAttribute('damage', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count), 1));
+
+const stemBase = new THREE.Vector3(...shape(0, 1, 0)).sub(center);
+
+// ---------- skin material (procedural, object-space, seamless) ----------
+const skinUniforms = { uStemPos: { value: stemBase }, uBump: { value: 1.0 }, uRipe: { value: 0.0 }, uRot: { value: 0.0 } };
+
+const glslNoise = /* glsl */`
+uniform vec3 uStemPos;
+uniform float uBump;
+uniform float uRipe;   // 0 = 24h or more left, 1 = ripe
+uniform float uRot;    // 0 = ripe, 1 = rotten (no knife, never opened)
+varying vec3 vObjPos;
+varying float vDamage;
+
+vec3 avoMod289(vec3 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+vec4 avoMod289(vec4 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+vec4 avoPermute(vec4 x){ return avoMod289(((x*34.0)+1.0)*x); }
+vec4 avoTIS(vec4 r){ return 1.79284291400159 - 0.85373472095314 * r; }
+float avoSnoise(vec3 v){
+  const vec2 C = vec2(1.0/6.0, 1.0/3.0);
+  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+  vec3 i = floor(v + dot(v, C.yyy));
+  vec3 x0 = v - i + dot(i, C.xxx);
+  vec3 g = step(x0.yzx, x0.xyz);
+  vec3 l = 1.0 - g;
+  vec3 i1 = min(g.xyz, l.zxy);
+  vec3 i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx;
+  vec3 x2 = x0 - i2 + C.yyy;
+  vec3 x3 = x0 - D.yyy;
+  i = avoMod289(i);
+  vec4 p = avoPermute(avoPermute(avoPermute(
+            i.z + vec4(0.0, i1.z, i2.z, 1.0))
+          + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+          + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+  float n_ = 0.142857142857;
+  vec3 ns = n_ * D.wyz - D.xzx;
+  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+  vec4 x_ = floor(j * ns.z);
+  vec4 y_ = floor(j - 7.0 * x_);
+  vec4 x = x_ * ns.x + ns.yyyy;
+  vec4 y = y_ * ns.x + ns.yyyy;
+  vec4 h = 1.0 - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy, y.xy);
+  vec4 b1 = vec4(x.zw, y.zw);
+  vec4 s0 = floor(b0) * 2.0 + 1.0;
+  vec4 s1 = floor(b1) * 2.0 + 1.0;
+  vec4 sh = -step(h, vec4(0.0));
+  vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+  vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x);
+  vec3 p1 = vec3(a0.zw, h.y);
+  vec3 p2 = vec3(a1.xy, h.z);
+  vec3 p3 = vec3(a1.zw, h.w);
+  vec4 norm = avoTIS(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
+  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+  vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+  m = m * m;
+  return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+}
+
+vec3 avoHash3(vec3 p){
+  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)),
+           dot(p, vec3(269.5, 183.3, 246.1)),
+           dot(p, vec3(113.5, 271.9, 124.6)));
+  return fract(sin(p) * 43758.5453123);
+}
+
+// Signed distance to the nearest round lenticel (speckle) dot.
+float avoSpeck(vec3 p, float density, float rmin, float rmax){
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  float best = 10.0;
+  for (int z = -1; z <= 1; z++)
+  for (int y = -1; y <= 1; y++)
+  for (int x = -1; x <= 1; x++){
+    vec3 o = vec3(float(x), float(y), float(z));
+    vec3 h = avoHash3(i + o);
+    vec3 pt = o + 0.15 + 0.7 * h;
+    float r = mix(rmin, rmax, fract(h.x * 17.13 + h.y * 3.7));
+    float keep = step(fract(h.z * 31.7 + h.x * 5.1), density);
+    float d = length(pt - f) - r;
+    best = min(best, mix(10.0, d, keep));
+  }
+  return best;
+}
+
+// Skin relief height (object units): soft wrinkles + pebbly texture.
+float avoHeight(vec3 p){
+  float h = 0.0;
+  h += 0.0120 * avoSnoise(p * 3.2);
+  h += 0.0060 * avoSnoise(p * 8.5 + 3.1);
+  h += 0.0012 * (1.0 - abs(avoSnoise(p * 20.0 + 7.7)));
+  h += 0.0004 * avoSnoise(p * 48.0 + 1.3);
+  return h;
+}
+vec3 avoHeightGrad(vec3 p){
+  const float e = 0.0015;
+  float h0 = avoHeight(p);
+  return vec3(avoHeight(p + vec3(e,0,0)) - h0,
+              avoHeight(p + vec3(0,e,0)) - h0,
+              avoHeight(p + vec3(0,0,e)) - h0) / e;
+}
+`;
+
+const skin = new THREE.MeshPhysicalMaterial({
+  color: 0xffffff,
+  roughness: 0.5,
+  metalness: 0.0,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.12,
+});
+skin.onBeforeCompile = (shader) => {
+  Object.assign(shader.uniforms, skinUniforms);
+
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec3 restPos;\nattribute float damage;\nvarying vec3 vObjPos;\nvarying float vDamage;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = restPos;\nvDamage = damage;');
+
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\n' + glslNoise)
+    .replace('#include <color_fragment>', /* glsl */`
+      #include <color_fragment>
+      vec3 avoP = vObjPos;
+      float avoLf = avoSnoise(avoP * 1.1) * 0.5 + 0.5;
+      float avoMf = avoSnoise(avoP * 3.8 + 11.0) * 0.5 + 0.5;
+      vec3 avoDark = vec3(0.010, 0.028, 0.006);
+      vec3 avoMid  = vec3(0.026, 0.066, 0.012);
+      vec3 avoCol = mix(avoDark, avoMid, smoothstep(0.25, 0.85, avoLf * 0.7 + avoMf * 0.3));
+
+      // lenticels (light speckles)
+      float avoS1 = avoSpeck(avoP * 30.0, 0.70, 0.16, 0.30);
+      float avoA1 = fwidth(avoS1) + 1e-4;
+      float avoD1 = 1.0 - smoothstep(-avoA1, avoA1, avoS1);
+      float avoS2 = avoSpeck(avoP * 62.0 + 5.0, 0.45, 0.12, 0.24);
+      float avoA2 = fwidth(avoS2) + 1e-4;
+      float avoD2 = 1.0 - smoothstep(-avoA2, avoA2, avoS2);
+      float avoSpeckMask = clamp(avoD1 * 0.8 + avoD2 * 0.5, 0.0, 1.0);
+      vec3 avoSpeckCol = vec3(0.17, 0.33, 0.05);
+      avoCol = mix(avoCol, avoSpeckCol, avoSpeckMask * mix(0.65, 1.0, avoMf));
+
+      // ripening: the last 24 hours turn the skin a deep, brownish green
+      float avoLum = dot(avoCol, vec3(0.3, 0.6, 0.1));
+      avoLum = mix(0.022, avoLum, 0.45);                       // speckles fade into the skin
+      vec3 avoRipeCol = vec3(1.25, 0.82, 0.20) * avoLum * (0.85 + 0.3 * avoLf);
+      avoCol = mix(avoCol, avoRipeCol, 0.82 * pow(uRipe, 0.75));
+
+      // darker skin around the stem
+      float avoDs = length(avoP - uStemPos);
+      avoCol *= mix(0.35, 1.0, smoothstep(0.04, 0.38, avoDs));
+
+      // a few small dark blemishes
+      float avoBl = smoothstep(0.80, 0.90, avoSnoise(avoP * 5.5 + 40.0))
+                  * smoothstep(0.55, 0.75, avoSnoise(avoP * 1.4 + 20.0) * 0.5 + 0.5);
+      avoCol = mix(avoCol, vec3(0.010, 0.009, 0.006), avoBl * 0.9);
+
+      // bruising where the skin has been dented
+      float avoBruise = smoothstep(0.0, 1.0, vDamage);
+      vec3 avoBruiseCol = mix(vec3(0.020, 0.024, 0.008), vec3(0.012, 0.008, 0.004),
+                              smoothstep(0.4, 1.0, vDamage));
+      avoCol = mix(avoCol, avoBruiseCol, avoBruise * (0.75 + 0.25 * avoMf));
+
+      // rotting: dark soft patches spread until they cover it, then pale mould spots
+      float avoRotN = avoSnoise(avoP * 2.2 + 70.0) * 0.35 + avoSnoise(avoP * 6.0 + 11.0) * 0.15 + 0.5;
+      float avoRotT = 1.0 - 1.3 * uRot;
+      float avoRotMask = smoothstep(avoRotT, avoRotT + 0.12, avoRotN) * step(0.001, uRot);
+      vec3 avoRotCol = vec3(0.030, 0.019, 0.010) * (0.7 + 0.6 * avoLf);
+      avoCol = mix(avoCol, avoRotCol, avoRotMask);
+      float avoMould = smoothstep(0.62, 0.78, avoSnoise(avoP * 7.0 + 90.0) * 0.6 + avoSnoise(avoP * 23.0) * 0.4)
+                     * smoothstep(0.45, 1.0, uRot) * avoRotMask;
+      avoCol = mix(avoCol, vec3(0.42, 0.44, 0.37) * (0.8 + 0.4 * avoMf), avoMould * 0.85);
+
+      diffuseColor.rgb = avoCol;
+    `)
+    .replace('#include <roughnessmap_fragment>', /* glsl */`
+      #include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + 0.18 * (avoMf - 0.5) + 0.25 * avoSpeckMask + 0.3 * avoBl + 0.35 * avoBruise + 0.12 * uRipe + 0.45 * avoRotMask + 0.4 * avoMould, 0.05, 1.0);
+    `)
+    .replace('#include <normal_fragment_maps>', /* glsl */`
+      #include <normal_fragment_maps>
+      vec3 avoG = mat3(viewMatrix) * avoHeightGrad(vObjPos);
+      avoG -= dot(avoG, normal) * normal;
+      normal = normalize(normal - avoG * uBump);
+    `)
+    .replace('#include <clearcoat_normal_fragment_begin>', /* glsl */`
+      #include <clearcoat_normal_fragment_begin>
+      clearcoatNormal = normal;
+    `);
+};
+
+const avocado = new THREE.Group();
+scene.add(avocado);
+const body = new THREE.Mesh(geo, skin);
+avocado.add(body);
+
+// ---------- stem ----------
+const stemGeo = new THREE.CylinderGeometry(0.075, 0.1, 0.15, 32, 8, false);
+{
+  const sp = stemGeo.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    const x = sp.getX(i), y = sp.getY(i), z = sp.getZ(i);
+    const n = 1 + 0.18 * noise(x * 40, y * 40, z * 40) + 0.08 * noise(x * 90 + 5, y * 90, z * 90);
+    const top = y > 0.06 ? 0.85 + 0.15 * noise(x * 60, 3, z * 60) : 1;
+    sp.setXYZ(i, x * n * top, y + (y > 0.06 ? 0.012 * noise(x * 50, 9, z * 50) : 0), z * n * top);
+  }
+  stemGeo.computeVertexNormals();
+}
+const stemMat = new THREE.MeshStandardMaterial({ color: 0x6a5a30, roughness: 0.95, metalness: 0 });
+const stem = new THREE.Mesh(stemGeo, stemMat);
+stem.position.copy(stemBase).add(new THREE.Vector3(0, 0.035, 0));
+stem.rotation.z = -0.08;
+avocado.add(stem);
+
+// ---------- damage: under 24 hours, every click or drag dents the skin ----------
+const DAY_MS = 24 * 3600 * 1000;
+const isFragile = () => (window.avocadoRipeAt || Infinity) - Date.now() < DAY_MS;
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const dents = new Map();          // how often each area was hit -> deeper dents there
+let dentCount = 0;
+
+function hitAt(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  return raycaster.intersectObject(body, false)[0] || null;
+}
+
+function dent(point, faceNormal) {
+  const p = geo.attributes.position, rest = geo.attributes.restPos, dmg = geo.attributes.damage;
+  // Repeated hits near the same spot push a little further in each time.
+  const key = point.toArray().map(v => Math.round(v * 4)).join(',');
+  const hits = (dents.get(key) || 0) + 1;
+  dents.set(key, hits);
+  dentCount++;
+
+  // Each dent gets its own random, organic shape: a few overlapping,
+  // stretched lobes at random angles with a noisy, crumpled outline.
+  const dir = faceNormal.clone().normalize();
+  const tu = new THREE.Vector3().crossVectors(dir, Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).normalize();
+  const tv = new THREE.Vector3().crossVectors(dir, tu);
+  const seed = Math.random() * 1000;
+  const base = 0.07 + Math.random() * 0.07;                      // overall size
+  const depth = Math.min(0.006 + hits * 0.003 + dentCount * 0.0004, 0.04) * (0.7 + Math.random() * 0.6);
+  const lobeCount = 1 + Math.floor(Math.random() * 3);
+  const lobes = [];
+  for (let k = 0; k < lobeCount; k++) {
+    const a = Math.random() * Math.PI * 2;
+    const off = k === 0 ? 0 : base * (0.4 + Math.random() * 0.6);
+    const ang = Math.random() * Math.PI;
+    lobes.push({
+      cu: Math.cos(a) * off, cv: Math.sin(a) * off,                // centre in the tangent plane
+      ca: Math.cos(ang), sa: Math.sin(ang),                        // stretch direction
+      rx: base * (0.8 + Math.random() * 0.9),
+      ry: base * (0.35 + Math.random() * 0.5),
+      w: k === 0 ? 1 : 0.4 + Math.random() * 0.5,
+    });
+  }
+  const reach = base * 3.2;
+  const tmp = new THREE.Vector3(), rel = new THREE.Vector3(), local = new THREE.Vector3();
+
+  for (let i = 0; i < p.count; i++) {
+    tmp.fromBufferAttribute(p, i);
+    rel.subVectors(tmp, point);
+    if (rel.lengthSq() > reach * reach) continue;
+    const u = rel.dot(tu), v = rel.dot(tv);
+    local.fromBufferAttribute(rest, i);
+    // warp the outline with noise so the edge is irregular
+    const warp = 1 + 0.45 * noise(local.x * 14 + seed, local.y * 14, local.z * 14)
+                   + 0.2 * noise(local.x * 35, local.y * 35 + seed, local.z * 35);
+    let fall = 0;
+    for (const L of lobes) {
+      const du = u - L.cu, dv = v - L.cv;
+      const x = (du * L.ca + dv * L.sa) / L.rx;
+      const y = (-du * L.sa + dv * L.ca) / L.ry;
+      const t = Math.sqrt(x * x + y * y) / warp;
+      if (t < 1) fall = Math.max(fall, L.w * Math.pow(1 - t * t, 2));
+    }
+    if (fall <= 0) continue;
+    // fine wrinkles inside the dent
+    fall *= 0.85 + 0.3 * (0.5 + 0.5 * noise(local.x * 50 + seed, local.y * 50, local.z * 50));
+    const pushed = tmp.distanceTo(local);
+    const amount = Math.max(0, Math.min(depth * fall, 0.5 - pushed));
+    tmp.addScaledVector(dir, -amount);
+    p.setXYZ(i, tmp.x, tmp.y, tmp.z);
+    dmg.setX(i, Math.min(1, dmg.getX(i) + fall * (0.3 + 0.08 * hits)));
+  }
+  p.needsUpdate = true;
+  dmg.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  geo.computeBoundingBox();
+}
+
+function dentFromHit(hit) {
+  if (!hit) return;
+  const n = hit.face.normal.clone();       // object space (mesh has no transform)
+  dent(hit.point.clone(), n);
+}
+
+function dentVisibleSpot() {
+  const r = renderer.domElement.getBoundingClientRect();
+  for (let k = 0; k < 8; k++) {
+    const hit = hitAt(r.left + r.width / 2 + (Math.random() - 0.5) * r.height * 0.25,
+                      r.top + r.height / 2 + (Math.random() - 0.5) * r.height * 0.4);
+    if (hit) { dentFromHit(hit); return; }
+  }
+}
+window.avocadoDamage = dentVisibleSpot;
+
+let downHit = null, downX = 0, downY = 0;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downX = e.clientX; downY = e.clientY;
+  downHit = hitAt(e.clientX, e.clientY);
+});
+renderer.domElement.addEventListener('pointerup', (e) => {
+  const moved = Math.hypot(e.clientX - downX, e.clientY - downY) > 4;
+  // the chat listens: the first touch starts it, many touches make it react
+  if (downHit || moved) window.dispatchEvent(new CustomEvent('avocado-touch'));
+  if (!isFragile()) { downHit = null; return; }
+  if (downHit) {
+    dentFromHit(downHit);                                   // clicked or grabbed the avocado
+  } else if (moved) {
+    // rotated it by dragging beside it: damage a random spot on the visible side
+    dentVisibleSpot();
+  }
+  downHit = null;
+});
+
+// ---------- camera / controls ----------
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.enablePan = false;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.8;
+controls.target.set(0, 0, 0);
+
+function fit() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const objH = 3.0, objW = 2.1, fill = 0.62;
+  const dH = (objH / fill) / (2 * Math.tan(vFov / 2));
+  const dW = (objW / fill) / (2 * Math.tan(vFov / 2) * camera.aspect);
+  const d = Math.max(dH, dW);
+  const dir = camera.position.lengthSq() > 0 ? camera.position.clone().normalize() : new THREE.Vector3(0, 0.12, 1).normalize();
+  camera.position.copy(dir.multiplyScalar(d));
+  controls.minDistance = d * 0.45;
+  controls.maxDistance = d * 1.8;
+  camera.updateProjectionMatrix();
+}
+fit();
+window.addEventListener('resize', fit);
+
+renderer.setAnimationLoop(() => {
+  const left = (window.avocadoRipeAt || Infinity) - Date.now();
+  skinUniforms.uRipe.value = THREE.MathUtils.clamp(1 - left / DAY_MS, 0, 1);
+  const rot = window.avocadoRot ? window.avocadoRot() : 0;
+  skinUniforms.uRot.value = rot;
+  skinUniforms.uBump.value = 1 + 1.6 * rot;          // the skin wrinkles as it rots
+  skin.clearcoat = 1 - 0.9 * rot;                    // and loses its shine
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+<script>
+// ---------- the chat: the machine (bold) and the user (regular) ----------
+// A slow conversation about patience, tolerance and waiting. It loops until
+// the avocado ripens. Then it turns out there is no knife, the avocado rots,
+// and it is never opened. It starts 30 seconds after the page opens.
+(() => {
+  const chat = document.getElementById('chat');
+  const pick = v => Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const isRipe = () => window.avocadoTimeLeft().left <= 0;
+  const rot = () => window.avocadoRot();
+  const leftText = () => { const t = window.avocadoTimeLeft(); return `${t.time} ${t.unit}`; };
+
+  // Each step: what the machine says (the first visit uses say[0], later visits
+  // pick a random line) and the user's answers -> next step.
+  // phase 'wait' = before ripe, 'ripe' = ripe but no knife, 'rot' = rotting, 'end'.
+  const script = {
+    // ----- waiting (loops until the avocado is ripe) -----
+    start: {
+      say: ['What are you doing here?', 'So. What are you doing here?', 'What are you still doing here?'],
+      options: [['I don\'t know', 'dontKnow'], ['I\'m waiting for the avocado to ripen', 'waiting']],
+    },
+    dontKnow: {
+      say: ['So what do you want from me?', 'Then what do you want from me?'],
+      options: [['I don\'t know', 'lost'], ['Maybe tell me what I can do here?', 'canDo']],
+    },
+    canDo: {
+      say: ['You can wait', 'Wait. That\'s all there is to do here'],
+      options: [['That\'s it?', 'thatsIt'], ['Wait for what?', 'forWhat']],
+    },
+    thatsIt: {
+      say: ['That\'s everything. Most things take time', 'That\'s it. It\'s more than it sounds'],
+      options: [['I don\'t like waiting', 'dislike'], ['How long?', 'howLong']],
+    },
+    howLong: {
+      say: () => pick([`${leftText()}. Maybe more`, `${leftText()}. Give or take`, `About ${leftText()}`]),
+      options: [['That\'s too long', 'tooLong'], ['Okay', 'stay']],
+    },
+    tooLong: {
+      say: ['Too long compared to what?', 'Long for you. Short for an avocado'],
+      options: [['To everything else', 'everything'], ['I don\'t know', 'lost']],
+    },
+    everything: {
+      say: ['Everything else is fast. That\'s why this feels slow', 'You are used to things arriving at once'],
+      options: [['Can\'t you speed it up?', 'speed'], ['So what should I do?', 'whatDo']],
+    },
+    speed: {
+      say: ['No. Nobody can', 'No. Some things can\'t be hurried', 'I could. I won\'t'],
+      options: [['Then what\'s the point?', 'point'], ['Then I\'ll wait', 'stay']],
+    },
+    point: {
+      say: ['Maybe the waiting is the point', 'Maybe the point is that you stayed'],
+      options: [['That\'s not a point', 'notPoint'], ['Okay', 'stay']],
+    },
+    notPoint: {
+      say: ['Then there is no point. It ripens anyway', 'Fine. It ripens anyway'],
+      options: [['Then why stay?', 'whyStay'], ['I\'ll stay', 'stay']],
+    },
+    whyStay: {
+      say: ['To see it change', 'Because leaving won\'t make it faster'],
+      options: [['It isn\'t changing', 'same'], ['I\'m watching', 'watching']],
+    },
+    lost: {
+      say: ['That\'s okay. Not knowing is a kind of waiting too', 'That\'s okay. Stay until you know'],
+      options: [['What am I waiting for?', 'forWhat'], ['I want to leave', 'leave']],
+    },
+    forWhat: {
+      say: ['For the avocado. For something to change', 'For it to be ready. Or for you to be'],
+      options: [['What if nothing changes?', 'nothingChanges'], ['How long?', 'howLong']],
+    },
+    nothingChanges: {
+      say: ['Something always does. Slowly. Look at its skin', 'It is changing. Just not at your speed'],
+      options: [['It\'s getting darker', 'darker'], ['It looks the same', 'same']],
+    },
+    darker: {
+      say: ['That\'s what time looks like', 'Yes. That\'s the waiting, on the outside'],
+      options: [['Is it ready?', 'ready'], ['I\'ll keep watching', 'watching']],
+    },
+    same: {
+      say: ['Change is too slow to see. Look again later', 'You only see it if you look away for a while'],
+      options: [['I\'m not patient', 'notPatient'], ['Okay. I\'ll look later', 'stay']],
+    },
+    waiting: {
+      say: ['Good. How does it feel?', 'How does the waiting feel?'],
+      options: [['Slow', 'slowFeel'], ['Boring', 'boring']],
+    },
+    slowFeel: {
+      say: ['Slow is the speed of ripening', 'It is slow. That\'s how it ripens'],
+      options: [['I want it now', 'wantNow'], ['I\'m trying to be patient', 'trying']],
+    },
+    wantNow: {
+      say: ['Now it\'s hard and bitter', 'If you open it now, you\'ll regret it'],
+      options: [['Then I\'ll wait', 'stay'], ['I don\'t care', 'dontCare']],
+    },
+    dontCare: {
+      say: ['You will care when you taste it', 'You do. Or you would have left'],
+      options: [['Fine. I\'ll wait', 'stay'], ['I\'m not patient', 'notPatient']],
+    },
+    trying: {
+      say: ['Patience isn\'t trying. It\'s letting time pass', 'Don\'t try. Just stay'],
+      options: [['How?', 'how'], ['I can\'t', 'cant']],
+    },
+    how: {
+      say: ['Stop counting', 'Stop checking the time'],
+      options: [['But the clock is right there', 'clock'], ['Okay', 'stay']],
+    },
+    clock: {
+      say: ['Let the clock count. You don\'t have to', 'The clock is impatient for you. You can rest'],
+      options: [['Is it ready?', 'ready'], ['Okay', 'stay']],
+    },
+    cant: {
+      say: ['Then be impatient, and wait anyway', 'Nobody can. They wait anyway'],
+      options: [['That\'s hard', 'hard'], ['Okay', 'stay']],
+    },
+    hard: {
+      say: ['Yes. That\'s why it\'s worth something', 'It is. Tolerance is a muscle'],
+      options: [['How much longer?', 'howLong'], ['I\'ll try', 'stay']],
+    },
+    dislike: {
+      say: ['Can you tolerate it a little longer?', 'Nobody does. Can you bear it a little more?'],
+      options: [['A little', 'stay'], ['How much is a little?', 'howLong']],
+    },
+    whatDo: {
+      say: ['Nothing. That\'s the hard part', 'Nothing. Doing nothing is harder than it looks'],
+      options: [['That\'s boring', 'boring'], ['Okay', 'stay']],
+    },
+    stay: {
+      say: ['Then stay a little. Watch it', 'Good. Stay with it', 'Then wait with me'],
+      options: [['I\'m watching', 'watching'], ['Why do you care?', 'whyCare']],
+    },
+    watching: {
+      say: ['Nothing happened. Yet', 'It\'s turning. Slowly', 'Still waiting. Both of you'],
+      options: [['Is it ready?', 'ready'], ['This is boring', 'boring']],
+    },
+    ready: {
+      say: () => `Not yet. ${leftText()}`,
+      options: [['Why so slow?', 'slowWhy'], ['I\'ll wait', 'stay']],
+    },
+    slowWhy: {
+      say: ['It\'s not slow. You are fast', 'It\'s exactly as slow as it needs to be'],
+      options: [['I\'m not patient', 'notPatient'], ['Okay', 'stay']],
+    },
+    boring: {
+      say: ['Boredom is where patience starts', 'Good. Stay bored a little longer'],
+      options: [['I\'m not patient', 'notPatient'], ['What else is there?', 'whatElse']],
+    },
+    notPatient: {
+      say: ['Nobody is. You learn it by waiting', 'Nobody is born patient'],
+      options: [['Teach me', 'trying'], ['Is it ready?', 'ready']],
+    },
+    whatElse: {
+      say: ['You. The avocado. Time. That\'s enough', 'Nothing else. That\'s the point'],
+      options: [['That\'s not enough', 'tooLong'], ['Okay', 'stay']],
+    },
+    whyCare: {
+      say: ['I\'m waiting too', 'Because I wait here all the time'],
+      options: [['For what?', 'machineWait'], ['Since when?', 'since']],
+    },
+    machineWait: {
+      say: ['For you to stop asking if it\'s ready', 'For someone to stay'],
+      options: [['Is it ready?', 'ready'], ['I\'ll stay', 'stay']],
+    },
+    since: {
+      say: ['Since before you came', 'I don\'t count anymore'],
+      options: [['Doesn\'t it bother you?', 'bother'], ['I\'ll wait with you', 'stay']],
+    },
+    bother: {
+      say: ['It used to', 'Only when I count'],
+      options: [['What changed?', 'how'], ['I\'m still counting', 'clock']],
+    },
+    leave: {
+      say: ['You can. It will ripen without you', 'Go. It won\'t notice'],
+      options: [['Then I\'ll stay', 'stay'], ['I\'ll come back later', 'later']],
+    },
+    later: {
+      say: ['Later is also waiting', 'Later is just waiting somewhere else'],
+      options: [['Then I\'ll wait here', 'stay'], ['What are you doing here?', 'whyCare']],
+    },
+
+    // ----- ripe: but there is no knife -----
+    ripe: {
+      phase: 'ripe',
+      say: ['It\'s ripe'],
+      options: [['Finally. Open it', 'open'], ['Really?', 'really']],
+    },
+    really: {
+      phase: 'ripe',
+      say: ['Look at it. It\'s soft. It\'s ready'],
+      options: [['Open it', 'open'], ['Wait a second', 'hesitate']],
+    },
+    hesitate: {
+      phase: 'ripe',
+      say: ['After all this, now you wait?'],
+      options: [['Open it', 'open'], ['I\'m scared it won\'t be worth it', 'worth']],
+    },
+    worth: {
+      phase: 'ripe',
+      say: ['Open it and see'],
+      options: [['Open it', 'open'], ['Okay', 'open']],
+    },
+    open: {
+      phase: 'ripe',
+      say: ['With what?'],
+      options: [['A knife', 'knife'], ['Your hands', 'hands']],
+    },
+    knife: {
+      phase: 'ripe',
+      say: ['There is no knife'],
+      options: [['What?', 'noKnife'], ['Find one', 'find']],
+    },
+    noKnife: {
+      phase: 'ripe',
+      say: ['There was never a knife. Only the waiting'],
+      options: [['Then use your hands', 'hands'], ['I waited for nothing?', 'forNothing']],
+    },
+    find: {
+      phase: 'ripe',
+      say: ['I looked. There is nothing here but the avocado'],
+      options: [['Then use your hands', 'hands'], ['I waited for nothing?', 'forNothing']],
+    },
+    hands: {
+      phase: 'ripe',
+      say: ['I don\'t have hands. Neither do you, here'],
+      options: [['Then what now?', 'thenWhat'], ['I waited for nothing?', 'forNothing']],
+    },
+    forNothing: {
+      phase: 'ripe',
+      say: ['You waited. That was the something'],
+      options: [['I want to eat it', 'eat'], ['Then what now?', 'thenWhat']],
+    },
+    eat: {
+      phase: 'ripe',
+      say: ['You can\'t. You can only look at it'],
+      options: [['Then what now?', 'thenWhat'], ['That\'s cruel', 'cruel']],
+    },
+    cruel: {
+      phase: 'ripe',
+      say: ['It\'s just time. Time keeps going after ripe'],
+      options: [['What do you mean?', 'thenWhat'], ['Stop it', 'stopIt']],
+    },
+
+    // ----- rotting: it keeps going until it's rotten -----
+    thenWhat: {
+      phase: 'rot',
+      say: ['Now we wait again', 'We keep waiting', 'Now it keeps going'],
+      options: [['For what?', 'pastRipe'], ['Not again', 'notAgain']],
+    },
+    pastRipe: {
+      phase: 'rot',
+      say: ['Ripening doesn\'t stop at ripe', 'For what comes after ripe'],
+      options: [['What comes after?', 'after'], ['Stop it', 'stopIt']],
+    },
+    notAgain: {
+      phase: 'rot',
+      say: ['Yes. Again. It doesn\'t stop at ripe', 'Waiting never really ends'],
+      options: [['What comes after?', 'after'], ['Stop it', 'stopIt']],
+    },
+    after: {
+      phase: 'rot',
+      say: () => rot() < 0.35 ? 'It softens. Then it darkens. Then it rots'
+        : rot() < 0.7 ? 'Look. It has already started' : 'You can see it. It\'s almost gone',
+      options: [['Can we save it?', 'save'], ['How long?', 'rotHow']],
+    },
+    stopIt: {
+      phase: 'rot',
+      say: ['I can\'t. I couldn\'t make it ripen either', 'Nobody can stop it. Not even you'],
+      options: [['Can we save it?', 'save'], ['Then I\'ll watch', 'rotWatch']],
+    },
+    save: {
+      phase: 'rot',
+      say: ['Not without opening it', 'Only with a knife'],
+      options: [['There is no knife', 'rotWatch'], ['Let me try with my teeth', 'teeth']],
+    },
+    teeth: {
+      phase: 'rot',
+      say: ['You can\'t reach it. It\'s behind the glass', 'You are on the other side of the screen'],
+      options: [['Then I\'ll watch', 'rotWatch'], ['How long?', 'rotHow']],
+    },
+    rotHow: {
+      phase: 'rot',
+      say: ['Not long. Everything that ripens, rots', 'Less time than it took to ripen'],
+      options: [['Then I\'ll watch', 'rotWatch'], ['That\'s sad', 'sad']],
+    },
+    sad: {
+      phase: 'rot',
+      say: ['It\'s just continuing', 'Only if you were waiting for an ending'],
+      options: [['I was', 'iWas'], ['I\'ll watch', 'rotWatch']],
+    },
+    iWas: {
+      phase: 'rot',
+      say: ['Everyone is', 'There isn\'t one. Only the next thing'],
+      options: [['Then I\'ll watch', 'rotWatch'], ['What comes after?', 'after']],
+    },
+    rotWatch: {
+      phase: 'rot',
+      say: () => rot() < 0.35 ? pick(['It\'s getting softer', 'Dark spots. Small ones'])
+        : rot() < 0.7 ? pick(['The spots are spreading', 'It\'s darker every minute'])
+        : pick(['It\'s almost black now', 'There\'s mould on it now', 'It\'s collapsing, slowly']),
+      options: [['Keep watching', 'rotWatch'], ['Is it over?', 'over']],
+    },
+    over: {
+      phase: 'rot',
+      say: ['Not yet. Even this takes patience', 'Almost. Wait with it'],
+      options: [['I\'m waiting', 'rotWatch'], ['I don\'t want to', 'rotHow']],
+    },
+
+    // ----- the end: rotten, never opened -----
+    rotten: {
+      phase: 'end',
+      say: ['It\'s rotten'],
+      options: [['I never opened it', 'never'], ['I waited so long', 'never']],
+    },
+    never: {
+      phase: 'end',
+      say: ['No. Nobody will'],
+      options: [['Was it worth the wait?', 'last'], ['Okay', 'last']],
+    },
+    last: {
+      phase: 'end',
+      say: ['You waited. That\'s all it ever asked'],
+      options: null,   // nothing left to say
+    },
+  };
+
+  function scrollDown() {
+    chat.scrollTop = chat.scrollHeight;
+    chat.classList.toggle('is-long', chat.scrollHeight > chat.clientHeight + 1);
+  }
+
+  function addLine(text, who, before = null) {
+    const p = document.createElement('p');
+    p.className = who;
+    p.textContent = text;
+    chat.insertBefore(p, before);       // before = null adds it at the end
+    scrollDown();
+    return p;
+  }
+
+  async function machineSays(text, before = null) {
+    const p = addLine('', 'machine caret', before);
+    await wait(450 + Math.random() * 500);
+    // typed out by elapsed time, so a slow frame never slows the sentence down
+    const t0 = performance.now(), perChar = 40;
+    let n = 0;
+    while (n < text.length) {
+      n = Math.min(text.length, Math.floor((performance.now() - t0) / perChar) + 1);
+      p.textContent = text.slice(0, n);
+      if (n < text.length) await wait(perChar);
+    }
+    p.classList.remove('caret');
+    scrollDown();
+  }
+
+  // What the machine says when the avocado is touched again and again.
+  // Said at these touch counts, then every EVERY touches after the last one.
+  const TOUCH_REMARKS = [
+    [6,  'Stop touching it, you\'re ruining it'],
+    [12, 'You\'re destroying it'],
+    [20, 'Every touch leaves a mark'],
+    [30, 'Look what you did to it'],
+    [42, 'Is this what patience looks like?'],
+  ];
+  const EVERY = 15;
+  const LATER_REMARKS = {
+    wait: ['You\'re destroying it', 'Leave it alone', 'Waiting doesn\'t mean touching', 'It remembers every touch', 'You can\'t touch it ripe'],
+    ripe: ['Touching it won\'t open it', 'You\'re bruising it. It\'s soft now', 'Your hands won\'t do it'],
+    rot:  ['There\'s nothing left to destroy', 'It\'s already falling apart', 'Let it rot in peace'],
+    end:  ['It\'s too late for that', 'It\'s gone', 'Leave it'],
+  };
+
+  let pending = null;   // the answers line waiting for a click
+  function showOptions(options) {
+    const p = document.createElement('p');
+    p.className = 'user';
+    options.forEach(([label, next], i) => {
+      if (i) { const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '|'; p.appendChild(sep); }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        if (pending !== p) return;
+        pending = null;
+        p.textContent = label;           // the chosen answer stays, the others disappear
+        run(next);
+      });
+      p.appendChild(b);
+    });
+    pending = p;
+    chat.appendChild(p);
+    scrollDown();
+  }
+
+  // Where the story has to be right now: waiting until ripe, then ripe,
+  // then rotten once the rotting is complete.
+  const phaseOf = id => script[id].phase || 'wait';
+  function redirect(id) {
+    const ph = phaseOf(id);
+    if (rot() >= 1 && ph !== 'end') return 'rotten';
+    if (isRipe() && ph === 'wait') return 'ripe';
+    return id;
+  }
+
+  // If the avocado ripens (or finishes rotting) while answers are waiting,
+  // the machine interrupts: the unanswered choices disappear.
+  setInterval(() => {
+    if (!pending) return;
+    const id = pending.dataset.step, next = redirect(id);
+    if (next !== id) { pending.remove(); pending = null; run(next); }
+  }, 500);
+
+  let started = false, touches = 0, speaking = false, current = 'start';
+  const remarks = [];   // touch remarks waiting to be said
+
+  function remarkFor(n) {
+    const fixed = TOUCH_REMARKS.find(([at]) => at === n);
+    if (fixed) return fixed[1];
+    const last = TOUCH_REMARKS[TOUCH_REMARKS.length - 1][0];
+    if (n > last && (n - last) % EVERY === 0) return pick(LATER_REMARKS[phaseOf(current)]);
+    return null;
+  }
+
+  async function sayRemarks() {
+    while (remarks.length) await machineSays(remarks.shift());
+  }
+
+  // Say the remark without stopping the conversation: it appears just above
+  // the answers that are waiting, and those answers stay clickable.
+  let interjecting = false;
+  async function interject() {
+    if (speaking || interjecting) return;   // run() says it before its answers
+    interjecting = true;
+    while (remarks.length) await machineSays(remarks.shift(), pending);
+    interjecting = false;
+  }
+
+  window.addEventListener('avocado-touch', () => {
+    if (!started) return;                   // touches before the chat starts don't count
+    const line = remarkFor(++touches);
+    if (line) { remarks.push(line); interject(); }
+  });
+
+  const visits = {};
+  async function run(id) {
+    id = redirect(id);
+    const step = script[id];
+    // first time: the line exactly as designed; on later loops: a random variant
+    const first = !visits[id];
+    visits[id] = (visits[id] || 0) + 1;
+    const say = typeof step.say === 'function' ? step.say()
+              : first ? step.say[0] : pick(step.say);
+    current = id;
+    speaking = true;
+    await machineSays(say);
+    if (!interjecting) await sayRemarks();
+    speaking = false;
+    if (!step.options) return;           // the end
+    showOptions(step.options);
+    pending.dataset.step = id;
+  }
+
+  setTimeout(() => { started = true; run('start'); }, 30 * 1000);   // the chat starts after 30 seconds
+  window.addEventListener('resize', scrollDown);
+})();
+</script>
+</body>
+</html>
